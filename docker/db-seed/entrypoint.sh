@@ -112,23 +112,34 @@ run_callback_secret() {
   # the container and the whole bring-up reported success with no callback
   # secret at all.
   #
-  # Checking the table exists first is not enough. Mid-migration the table can
-  # be visible to one connection and gone again moments later (seen here: the
-  # probe returned t, the insert that followed still said it did not exist), so
-  # retry the insert itself and let the last attempt's failure stand. The
+  # So retry the insert itself and let the last attempt's failure stand. The
   # statement is ON CONFLICT DO UPDATE, so repeating it is harmless.
+  #
+  # The AWE_PG* overrides have to wrap the WHOLE pipeline, as run_sql_files
+  # does. An assignment prefix applies only to the command it precedes, so
+  # `AWE_PGDATABASE=... envsubst < tpl | psql` hands the overrides to envsubst,
+  # which has no use for them, while psql — a separate process in the pipeline —
+  # keeps the ambient PG*, i.e. the registry DB. The insert then lands on
+  # vsss_registry_db, which has no callback_secret table, and every retry fails
+  # with `relation "public.callback_secret" does not exist` no matter how long
+  # AWE has been up. That is what the "probe returned t but the insert said it
+  # did not exist" sighting actually was: the probe used the AWE DB, the insert
+  # did not.
   i=1
   while : ; do
-    if PGHOST="${AWE_PGHOST}" PGPORT="${AWE_PGPORT:-5432}" PGDATABASE="${AWE_PGDATABASE}" \
-       PGUSER="${AWE_PGUSER}" PGPASSWORD="${AWE_PGPASSWORD}" \
-       envsubst '${AWE_CALLBACK_HMAC_SECRET} ${AWE_CALLBACK_SECRET_ID} ${AWE_CALLBACK_CALLER_SERVICE}' < "$tpl" \
-       | psql -v ON_ERROR_STOP=1 -f - 2>/tmp/cbs.err; then
+    if (
+         PGHOST="${AWE_PGHOST}" PGPORT="${AWE_PGPORT:-5432}" PGDATABASE="${AWE_PGDATABASE}" \
+         PGUSER="${AWE_PGUSER}" PGPASSWORD="${AWE_PGPASSWORD}"
+         export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD
+         envsubst '${AWE_CALLBACK_HMAC_SECRET} ${AWE_CALLBACK_SECRET_ID} ${AWE_CALLBACK_CALLER_SERVICE}' < "$tpl" \
+           | psql -v ON_ERROR_STOP=1 -f - 2>/tmp/cbs.err
+       ); then
       [ "$i" -gt 1 ] && echo "[db-seed]      callback_secret written after ${i} attempts."
       rm -f /tmp/cbs.err
       return 0
     fi
     if [ "$i" -ge 60 ]; then
-      echo "[db-seed] ERROR: callback_secret insert still failing after 120s — AWE migrations never finished:" >&2
+      echo "[db-seed] ERROR: callback_secret insert into ${AWE_PGDATABASE}@${AWE_PGHOST}:${AWE_PGPORT:-5432} still failing after 120s:" >&2
       cat /tmp/cbs.err >&2
       rm -f /tmp/cbs.err
       return 1
