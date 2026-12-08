@@ -22,6 +22,7 @@ from .register_domain.models import (
     G2PRegisterIndividualProgram, G2PRegisterHistoryIndividualProgram, G2PIntakeFormIndividualProgram,
     G2PRegisterHouseholdShock, G2PRegisterHistoryHouseholdShock, G2PIntakeFormHouseholdShock,
     G2PRegisterVillage, G2PRegisterHistoryVillage, G2PIntakeFormVillage,
+    G2PRegisterRefugee, G2PRegisterHistoryRefugee, G2PIntakeFormRefugee,
 )
 from .register_domain.factory import G2PRegisterDomainFactory
 from .register_domain.listeners import register_intake_submission_listeners
@@ -34,6 +35,7 @@ from .register_domain.services import (
     G2PRegisterDomainServiceIndividualProgram,
     G2PRegisterDomainServiceHouseholdShock,
     G2PRegisterDomainServiceVillage,
+    G2PRegisterDomainServiceRefugee,
 )
 
 _logger = logging.getLogger(_config.logging_default_logger_name)
@@ -364,6 +366,7 @@ class Initializer(BaseInitializer):
         G2PRegisterDomainServiceIndividualProgram()
         G2PRegisterDomainServiceHouseholdShock()
         G2PRegisterDomainServiceVillage()
+        G2PRegisterDomainServiceRefugee()
 
         G2PRegisterDomainFactory()
         register_intake_submission_listeners()
@@ -377,6 +380,10 @@ class Initializer(BaseInitializer):
             await G2PRegisterVillage.create_migrate()
             await G2PRegisterHistoryVillage.create_migrate()
             await G2PIntakeFormVillage.create_migrate()
+
+            await G2PRegisterRefugee.create_migrate()
+            await G2PRegisterHistoryRefugee.create_migrate()
+            await G2PIntakeFormRefugee.create_migrate()
 
             await G2PRegisterHousehold.create_migrate()
             await G2PRegisterHistoryHousehold.create_migrate()

@@ -18,5 +18,11 @@ VALUES
         'a9b8c7d6-e5f4-4321-9876-543210fedcba',
         'village_intake_form',
         1
+    ),
+    (
+        'refugee_intake_tab',
+        '68d340bb-8490-4ea6-9c2c-826c6d20c881',
+        'refugee_intake_form',
+        1
     )
 ON CONFLICT (tab_id) DO NOTHING;

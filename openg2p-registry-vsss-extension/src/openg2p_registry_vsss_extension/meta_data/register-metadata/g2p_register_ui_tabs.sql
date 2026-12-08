@@ -83,4 +83,11 @@ VALUES
         'vulnerability',
         5,
         'TRUE'
+    ),
+    (
+        'refugee_info_tab',
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'refugee_info',
+        1,
+        'TRUE'
     );

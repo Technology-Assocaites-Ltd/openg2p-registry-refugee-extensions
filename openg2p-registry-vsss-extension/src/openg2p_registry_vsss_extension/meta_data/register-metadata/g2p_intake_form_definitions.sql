@@ -31,4 +31,12 @@ VALUES
         'This form collects essential details of individual to help create an accurate and complete profile.',
         1,
         'False'
+    ),
+    (
+        '68d340bb-8490-4ea6-9c2c-826c6d20c881',
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'Refugee Intake Form',
+        'This form captures the details of a refugee record imported from an external system.',
+        1,
+        'True'
     );

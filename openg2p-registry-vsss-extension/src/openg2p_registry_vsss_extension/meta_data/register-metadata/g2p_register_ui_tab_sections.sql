@@ -188,4 +188,25 @@ VALUES
         'village_info_tab',
         'village_leadership_section',
         30
+    ),
+    (
+        'refugee-tab-sec-header',
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'refugee_info_tab',
+        'refugee_header_info_section',
+        1
+    ),
+    (
+        'refugee-tab-sec-identity',
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'refugee_info_tab',
+        'refugee_identity_section',
+        10
+    ),
+    (
+        'refugee-tab-sec-context',
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'refugee_info_tab',
+        'refugee_context_section',
+        20
     );

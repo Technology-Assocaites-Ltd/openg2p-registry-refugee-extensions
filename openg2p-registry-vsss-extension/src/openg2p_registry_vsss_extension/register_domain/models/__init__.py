@@ -23,3 +23,6 @@ from .individual import (
 from .village import (
     G2PRegisterVillage, G2PRegisterHistoryVillage, G2PIntakeFormVillage,
 )
+from .refugee import (
+    G2PRegisterRefugee, G2PRegisterHistoryRefugee, G2PIntakeFormRefugee,
+)

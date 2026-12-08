@@ -169,6 +169,27 @@ VALUES
         30
     ),
     (
+        'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',
+        'Refugee',
+        'Refugees',
+        'Refugee Register imported from an external system',
+        NULL,
+        4,
+        'True',
+        'REGISTER',
+        NULL,
+        NULL,
+        NULL,
+        'False',
+        'True',
+        1.0,
+        'False',
+        'False',
+        'False',
+        730,
+        30
+    ),
+    (
         'b86d5423-0d7f-44af-9877-7cfa8b90b285',
         'IndividualDisability',
         'Individual Disability',

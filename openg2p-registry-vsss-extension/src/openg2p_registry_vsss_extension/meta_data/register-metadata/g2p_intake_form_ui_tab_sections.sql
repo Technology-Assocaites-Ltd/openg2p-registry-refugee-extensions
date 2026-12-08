@@ -131,4 +131,16 @@ VALUES
         'village_intake_tab',
         'village_leadership_section',
         30
+    ),
+    (
+        'refugee-intake-sec-identity',
+        'refugee_intake_tab',
+        'refugee_identity_section',
+        10
+    ),
+    (
+        'refugee-intake-sec-context',
+        'refugee_intake_tab',
+        'refugee_context_section',
+        20
     );

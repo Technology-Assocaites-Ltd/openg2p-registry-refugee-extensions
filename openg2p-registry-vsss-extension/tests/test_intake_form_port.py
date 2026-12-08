@@ -33,6 +33,7 @@ REGISTERS = [
     "IndividualLivestock",
     "IndividualProgram",
     "Village",
+    "Refugee",
 ]
 
 
@@ -94,3 +95,14 @@ def test_village_is_vsss_only_and_fully_wired(models_init: str, schemas_init: st
     assert "G2PIntakeFormVillage" in models_init
     assert "G2PRegisterSchemaVillage" in schemas_init
     assert "G2PIntakeFormSchemaVillage" in schemas_init
+
+
+def test_refugee_register_is_independent() -> None:
+    definitions = _read("meta_data/register-metadata/g2p_register_definitions.sql")
+    assert (
+        "'f53dd8d8-7f10-4d3f-9f2d-88953c61af01',\n"
+        "        'Refugee',\n"
+        "        'Refugees',\n"
+        "        'Refugee Register imported from an external system',\n"
+        "        NULL,"
+    ) in definitions
