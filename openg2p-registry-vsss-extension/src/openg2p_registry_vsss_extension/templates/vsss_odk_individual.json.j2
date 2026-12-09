@@ -1,0 +1,341 @@
+{# ---------------------------------------------------------------------------
+   VSSS_ODK_V1 -> Individual Intake Form
+
+   `expanded` is the business payload the partner API extracted with
+   key_path_for_business_payload ($.body.message.payload), which for this
+   pipeline is one ODK Central OData submission exactly as the form submitted
+   it. jsonld_expansion_required is False on the incoming_templates row, so
+   nothing has rewritten the keys.
+
+   The top-level keys of the object this renders are register SECTION
+   MNEMONICS, from g2p_register_sections. Anything that is not a section
+   mnemonic of the Individual register is ignored, and a value that is not a
+   member of the column's enum fails the change request — which is why every
+   coded field goes through an explicit map below rather than being passed
+   through. ODK sends lowercase option names; the registry stores enum members.
+
+   Geography arrives as plain names and is turned into master-data ids here.
+   The id of a geo node is the slugged path from the country down to it
+   ("uganda/northern/apac/akokoro/abalokweri"), built the same way
+   docker/db-seed/load_geo_data.py builds it: lowercase, strip, spaces to
+   underscores, joined with "/". Keep the two in step or records will carry
+   ids master-data does not have.
+--------------------------------------------------------------------------- #}
+{%- set demo     = expanded.individual_demographics or {} -%}
+{%- set contact  = expanded.contact_details or {} -%}
+{%- set loc      = expanded.location_contact or expanded.location_details or {} -%}
+{%- set keys     = expanded.registry_keys or {} -%}
+{%- set vuln     = expanded.vulnerability_inclusion or {} -%}
+{%- set livelihood_grp = expanded.livelihoods_income or {} -%}
+{%- set land     = expanded.land_section or {} -%}
+{%- set rel      = expanded.household_relationship or {} -%}
+{%- set livestock_rows  = (expanded.livestock or {}).livestock_details or [] -%}
+{%- set disability_rows = (expanded.disability_details or {}).disability_repeat or [] -%}
+{%- set program_rows    = (expanded.program_participation or {}).program_participation_details or [] -%}
+{%- set gps    = loc.gps_location or {} -%}
+{%- set coords = gps.coordinates or [] -%}
+{%- set gps_props = gps.properties or {} -%}
+
+{#- ---------------------------- enum maps -------------------------------- -#}
+{%- set gender_map = {"male": "MALE", "m": "MALE", "female": "FEMALE", "f": "FEMALE"} -%}
+{%- set prefix_map = {"mr": "Mr", "mrs": "Mrs", "miss": "Miss", "ms": "Miss"} -%}
+{%- set marital_map = {
+  "single": "SINGLE", "never_married": "SINGLE",
+  "married": "MARRIED", "divorced": "DIVORCED",
+  "widowed": "WIDOWED", "widow": "WIDOWED", "widower": "WIDOWED",
+  "separated": "SEPARATED", "unknown": "UNKNOWN"
+} -%}
+{%- set citizenship_map = {
+  "citizen": "CITIZEN", "ugandan": "CITIZEN",
+  "refugee": "REFUGEE", "idp": "IDP",
+  "returnee": "RETURNEE", "resident": "RESIDENT"
+} -%}
+{%- set contact_method_map = {
+  "call": "CALL", "phone": "CALL", "sms": "SMS",
+  "village_chairperson": "THROUGH_VILLAGE_CHAIRPERSON",
+  "chairperson": "THROUGH_VILLAGE_CHAIRPERSON",
+  "lc1": "THROUGH_VILLAGE_CHAIRPERSON"
+} -%}
+{#- RelationshipToHeadEnum is deliberately short: SPOUSE/CHILD/PARENT/OTHER. -#}
+{%- set relationship_map = {
+  "spouse": "SPOUSE", "wife": "SPOUSE", "husband": "SPOUSE",
+  "child": "CHILD", "son": "CHILD", "daughter": "CHILD",
+  "parent": "PARENT", "mother": "PARENT", "father": "PARENT",
+  "self": none, "head": none
+} -%}
+{%- set residency_map = {
+  "usual": "USUAL_MEMBER", "usual_member": "USUAL_MEMBER",
+  "temporary": "TEMPORARY", "absent": "ABSENT"
+} -%}
+{%- set displacement_map = {
+  "idp": "IDP", "returnee": "RETURNEE", "refugee": "REFUGEE",
+  "host": "HOST_COMMUNITY", "host_community": "HOST_COMMUNITY"
+} -%}
+{%- set pastoralist_map = {
+  "pastoralist": "PASTORALIST",
+  "semi_pastoralist": "SEMI_PASTORALIST", "semi": "SEMI_PASTORALIST",
+  "settled": "SETTLED"
+} -%}
+{%- set livelihood_map = {
+  "crop_farming": "AGRICULTURE", "crop": "AGRICULTURE", "farming": "AGRICULTURE",
+  "agriculture": "AGRICULTURE",
+  "livestock": "LIVESTOCK", "fishing": "FISHING",
+  "daily_labour": "WAGE_LABOR", "daily_labor": "WAGE_LABOR",
+  "casual_labour": "WAGE_LABOR", "wage_labour": "WAGE_LABOR", "wage_labor": "WAGE_LABOR",
+  "self_employment": "SELF_EMPLOYMENT", "self_employed": "SELF_EMPLOYMENT",
+  "boda_boda": "SELF_EMPLOYMENT",
+  "government_employee": "GOVERNMENT_EMPLOYEE",
+  "private_sector_employee": "PRIVATE_SECTOR_EMPLOYEE",
+  "petty_trade": "BUSINESS_TRADE", "business": "BUSINESS_TRADE",
+  "trade": "BUSINESS_TRADE", "business_trade": "BUSINESS_TRADE",
+  "remittance": "REMITTANCE", "pension": "PENSION",
+  "unemployed": "UNEMPLOYED", "no_income": "UNEMPLOYED",
+  "other": "OTHER"
+} -%}
+{%- set employment_map = {
+  "employed": "EMPLOYED", "formal": "EMPLOYED",
+  "self_employed": "SELF_EMPLOYED", "self_employment": "SELF_EMPLOYED",
+  "unemployed": "UNEMPLOYED", "student": "STUDENT", "other": "OTHER"
+} -%}
+{%- set education_map = {
+  "never_attended": "NEVER_ATTEND", "never_attend": "NEVER_ATTEND", "none": "NEVER_ATTEND",
+  "non_formal": "NON_FORMAL", "informal": "NON_FORMAL",
+  "primary": "PRIMARY", "secondary": "SECONDARY",
+  "tertiary": "HIGHER_EDUCATION", "university": "HIGHER_EDUCATION",
+  "higher_education": "HIGHER_EDUCATION"
+} -%}
+{%- set mobile_phone_map = {"basic": "BASIC", "feature": "BASIC", "smartphone": "SMARTPHONE", "none": none} -%}
+{%- set age_method_map = {"documented": "DOCUMENTED", "estimated": "ESTIMATED", "calculated": "CALCULATED"} -%}
+{#- The Washington Group short set asks about function; VSSS stores a domain. -#}
+{%- set disability_domain_map = {
+  "walking": "PHYSICAL", "mobility": "PHYSICAL", "physical": "PHYSICAL", "self_care": "PHYSICAL",
+  "seeing": "SENSORY", "vision": "SENSORY", "hearing": "SENSORY",
+  "communicating": "SENSORY", "sensory": "SENSORY",
+  "remembering": "INTELLECTUAL", "cognition": "INTELLECTUAL", "intellectual": "INTELLECTUAL",
+  "mental_health": "MENTAL_HEALTH", "psychosocial": "MENTAL_HEALTH",
+  "other": "OTHER"
+} -%}
+{%- set disability_severity_map = {
+  "some": "MILD", "mild": "MILD", "some_difficulty": "MILD",
+  "a_lot": "MODERATE", "moderate": "MODERATE", "a_lot_of_difficulty": "MODERATE",
+  "cannot_do": "SEVERE", "severe": "SEVERE", "cannot_do_at_all": "SEVERE"
+} -%}
+{%- set livestock_species_map = {
+  "cattle": "CATTLE", "cows": "CATTLE", "goats": "GOATS", "sheep": "SHEEP",
+  "poultry": "POULTRY", "chickens": "POULTRY", "camels": "CAMELS",
+  "equines": "EQUINES", "donkeys": "EQUINES", "horses": "EQUINES", "other": "OTHER"
+} -%}
+{%- set livestock_band_map = {
+  "1_5": "BAND_1_5", "1-5": "BAND_1_5",
+  "6_10": "BAND_6_10", "6-10": "BAND_6_10",
+  "11_20": "BAND_11_20", "11-20": "BAND_11_20",
+  "21_50": "BAND_21_50", "21-50": "BAND_21_50",
+  "50_plus": "BAND_50_PLUS", "50+": "BAND_50_PLUS"
+} -%}
+{%- set productive_asset_map = {
+  "plough": "PLOUGH", "ox_plough": "PLOUGH",
+  "irrigation_pump": "IRRIGATION_PUMP", "pump": "IRRIGATION_PUMP",
+  "other": "OTHER"
+} -%}
+
+{#- ------------------------------ helpers -------------------------------- -#}
+{%- macro code(value) -%}{{ (value or "")|string|trim|lower|replace(" ", "_")|replace("-", "_") }}{%- endmacro -%}
+{%- macro yn(value) -%}
+{%- set s = (value or "")|string|trim|lower -%}
+{%- if s in ["yes", "true", "1", "y"] -%}true
+{%- elif s in ["no", "false", "0", "n"] -%}false
+{%- else -%}null{%- endif -%}
+{%- endmacro -%}
+
+{%- set gender      = gender_map.get(code(demo.individual_gender)) -%}
+{%- set prefix      = prefix_map.get(code(demo.individual_prefix)) -%}
+{%- set marital     = marital_map.get(code(demo.individual_marital_status)) -%}
+{%- set citizenship = citizenship_map.get(code(demo.individual_citizenship)) -%}
+{%- set age_method  = age_method_map.get(code(demo.individual_age_method)) -%}
+{%- set contact_method = contact_method_map.get(code(contact.preferred_contact_method or loc.preferred_contact_method)) -%}
+{%- set residency   = residency_map.get(code(rel.residency_status)) -%}
+{%- set displacement = displacement_map.get(code(vuln.displacement_status)) -%}
+{%- set pastoralist = pastoralist_map.get(code(vuln.pastoralist_classification)) -%}
+{%- set employment  = employment_map.get(code(livelihood_grp.employment_status)) -%}
+{%- set education   = education_map.get(code(livelihood_grp.educational_status)) -%}
+{%- set mobile      = mobile_phone_map.get(code(livelihood_grp.mobile_phone_type)) -%}
+{%- set primary_livelihood   = livelihood_map.get(code(livelihood_grp.primary_livelihood)) -%}
+{%- set secondary_livelihood = livelihood_map.get(code(livelihood_grp.secondary_livelihood)) -%}
+{#- Intake rejects a secondary livelihood equal to the primary one. -#}
+{%- if secondary_livelihood and secondary_livelihood == primary_livelihood -%}
+  {%- set secondary_livelihood = none -%}
+{%- endif -%}
+
+{#- Relationship to head. "self"/"head" maps to none, so is_head carries it. -#}
+{%- set relationship_code = code(rel.relationship_to_head or rel.relationship_to_indvidual_head) -%}
+{%- set relationship = relationship_map.get(relationship_code, "OTHER" if relationship_code else none) -%}
+{%- set is_head_raw = rel.is_individual_head if rel.is_individual_head is defined else rel.is__individual_head -%}
+{%- if is_head_raw is none and relationship_code in ["self", "head"] -%}
+  {%- set is_head_raw = "yes" -%}
+{%- endif -%}
+
+{#- --------------------------- geography --------------------------------- -#}
+{%- set level_names = ["country", "region", "district", "ward", "village"] -%}
+{%- set raw_names = [
+     loc.country_name or loc.country,
+     loc.region_name or loc.region,
+     loc.district_name or loc.district,
+     loc.ward_name or loc.ward or loc.subcounty_name or loc.subcounty,
+     loc.village_name or loc.village
+   ] -%}
+{%- set geo = namespace(parts=[], hierarchy=[], lowest=none) -%}
+{%- for depth in range(level_names|length) -%}
+  {%- set name = raw_names[depth] -%}
+  {%- if name -%}
+    {%- set slug = (name|string|trim|lower|replace(" ", "_")) -%}
+    {%- set geo.parts = geo.parts + [slug] -%}
+    {%- set value_id = geo.parts|join("/") -%}
+    {%- set geo.lowest = value_id -%}
+    {%- set geo.hierarchy = geo.hierarchy + [{
+          "level": level_names[depth],
+          "level_id": "l" ~ depth,
+          "level_mnemonic": level_names[depth],
+          "level_value_id": value_id,
+          "level_value_mnemonic": slug
+        }] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set address_parts = raw_names|reverse|select|list -%}
+{
+  "individual_identifier": [
+    {
+      "has_national_id": {{ yn(keys.has_national_id or keys.national_id_available) }},
+      "foundational_id": {{ (keys.national_id or keys.nin or none)|tojson }},
+      "rid": {{ (keys.rid or none)|tojson }},
+      "rid_status": {{ ("PENDING" if keys.rid else none)|tojson }}
+    }
+  ],
+  "individual_demographic_details": [
+    {
+      "prefix": {{ prefix|tojson }},
+      "full_name": {{ ((demo.individual_full_name or "")|trim or none)|tojson }},
+      "record_name": {{ ((demo.individual_full_name or "")|trim or none)|tojson }},
+      "given_name": {{ ((demo.individual_given_name or demo.individual_first_name or "")|trim or none)|tojson }},
+      "first_name": {{ ((demo.individual_first_name or "")|trim or none)|tojson }},
+      "middle_name": {{ ((demo.individual_middle_name or "")|trim or none)|tojson }},
+      "last_name": {{ ((demo.individual_last_name or "")|trim or none)|tojson }},
+      "alias_names": {{ (demo.individual_alias_names or none)|tojson }},
+      "gender": {{ gender|tojson }},
+      "birth_date": {{ (demo.individual_date_of_birth or none)|tojson }},
+      "estimated_age": {{ (demo.individual_estimated_age or none)|tojson }},
+      "age_method": {{ age_method|tojson }},
+      "marital_status": {{ marital|tojson }},
+      "citizenship_category": {{ citizenship|tojson }}
+    }
+  ],
+  "individual_contact_details": [
+    {
+      "primary_phone": {{ (contact.primary_phone or loc.primary_phone or none)|tojson }},
+      "alternate_phone": {{ (contact.alternate_phone or none)|tojson }},
+      "preferred_contact_method": {{ contact_method|tojson }},
+      "contact_person_name": {{ (contact.contact_person_name or none)|tojson }},
+      "contact_person_phone": {{ (contact.contact_person_phone or none)|tojson }}
+    }
+  ],
+  "individual_location_details": [
+    {
+      "address_descriptor": {{ ((loc.address_descriptor or (address_parts|join(", ") if address_parts else none)) or none)|tojson }},
+      "village_code": {{ (loc.village_code or (geo.hierarchy|last).level_value_mnemonic if geo.hierarchy else none)|tojson }},
+      "locality_ea_code": {{ (loc.locality_ea_code or none)|tojson }},
+      "geo_lowest_level_value_id": {{ geo.lowest|tojson }},
+      "geo_code_hierarchy_json": {
+        "hierarchy": {{ geo.hierarchy|tojson }},
+        "lowest_level_value_id": {{ geo.lowest|tojson }}
+      },
+      "gps_latitude": {{ ((coords[1] if coords|length > 1 else none) or none)|tojson }},
+      "gps_longitude": {{ ((coords[0] if coords|length > 0 else none) or none)|tojson }},
+      "gps_accuracy": {{ (gps_props.accuracy if gps_props.accuracy is defined else none)|tojson }}
+    }
+  ],
+  "relationship_to_household_head": [
+    {
+      "is_head": {{ yn(is_head_raw) }},
+      "relationship_to_head": {{ relationship|tojson }},
+      "dependency_indicator": {{ yn(rel.dependency_indicator) }},
+      "residency_status": {{ residency|tojson }}
+    }
+  ],
+  "individual_vulnerability_intake": [
+    {
+      "displacement_status": {{ displacement|tojson }},
+      "pastoralist_classification": {{ pastoralist|tojson }},
+      "high_mobility_indicator": {{ yn(vuln.high_mobility_indicator) }},
+      "plw_status": {{ yn(vuln.plw_status) }},
+      "plw_date": {{ (vuln.plw_date or none)|tojson }},
+      "orphanhood_flag": {{ yn(vuln.orphanhood_flag) }},
+      "chronic_illness_flag": {{ yn(vuln.chronic_illness_flag) }}
+    }
+  ],
+  "individual_livelihood": [
+    {
+      "primary_livelihood": {{ primary_livelihood|tojson }},
+      "secondary_livelihood": {{ secondary_livelihood|tojson }},
+      "employment_status": {{ employment|tojson }},
+      "educational_status": {{ education|tojson }},
+      "mobile_phone_type": {{ mobile|tojson }}
+    }
+  ],
+  "individual_land": [
+    {
+      "land_access": {{ yn(land.land_access) }},
+      "land_size": {{ (land.land_size or none)|tojson }},
+      {%- set pa_raw = land.productive_assets_list or land.productive_assets -%}
+      {#- ODK select_multiple arrives as one space-separated string. -#}
+      {%- if pa_raw is string -%}
+        {%- set pa_codes = pa_raw.split() -%}
+      {%- elif pa_raw -%}
+        {%- set pa_codes = pa_raw -%}
+      {%- else -%}
+        {%- set pa_codes = [] -%}
+      {%- endif -%}
+      {%- set pa = namespace(items=[]) -%}
+      {%- for item in pa_codes -%}
+        {%- set mapped = productive_asset_map.get(code(item)) -%}
+        {%- if mapped and mapped not in pa.items -%}
+          {%- set pa.items = pa.items + [mapped] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      "productive_assets": {{ (pa.items or none)|tojson }}
+    }
+  ]
+  {#- A list section with no rows is omitted entirely rather than sent as [],
+      so an ODK repeat the enumerator left empty does not reach the merge
+      stage as a section the submission "has". -#}
+  {%- if disability_rows %},
+  "individual_disability": [
+    {%- for row in disability_rows %}
+    {
+      "disability_domains": {{ disability_domain_map.get(code(row.disability_domains or row.disability_domains_other))|tojson }},
+      "disability_severity": {{ disability_severity_map.get(code(row.disability_severity))|tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+  {%- endif %}
+  {%- if livestock_rows %},
+  "livestock": [
+    {%- for row in livestock_rows %}
+    {
+      "livestock_species": {{ livestock_species_map.get(code(row.livestock_species_type or row.other_livestock_species))|tojson }},
+      "livestock_counts": {{ livestock_band_map.get(code(row.livestock_count_band))|tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+  {%- endif %}
+  {%- if program_rows %},
+  "individual_programs": [
+    {%- for row in program_rows %}
+    {
+      "program_id": {{ (row.program_id or none)|tojson }},
+      "program_name": {{ (code(row.program_name)|upper or none)|tojson }},
+      "program_start_date": {{ (row.program_start_date or none)|tojson }},
+      "program_exit_date": {{ (row.program_exit_date or none)|tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+  {%- endif %}
+}

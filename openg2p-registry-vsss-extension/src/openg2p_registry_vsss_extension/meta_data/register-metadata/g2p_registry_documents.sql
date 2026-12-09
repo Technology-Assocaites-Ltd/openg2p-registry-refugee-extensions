@@ -39,5 +39,32 @@ VALUES
         'dci_commons_response.json.j2',
         'seeder',
         '2026-04-01 00:00:00'
+    ),
+    -- sample ODK pipeline (VSSS_ODK_V1), one template per register
+    (
+        '0f3b6c21-5a7e-4c58-9b14-2e8d6f4a1c90',
+        'vsss_odk_individual.json.j2',
+        'templates',
+        'vsss_odk_individual.json.j2',
+        'seeder',
+        '2026-04-01 00:00:00'
+    ),
+    (
+        '1a4c7d32-6b8f-4d69-8c25-3f9e7a5b2d01',
+        'vsss_odk_household.json.j2',
+        'templates',
+        'vsss_odk_household.json.j2',
+        'seeder',
+        '2026-04-01 00:00:00'
+    ),
+    -- response template for the ingest API; see the file's own header for why
+    -- a data model without one makes every ingest return HTTP 500
+    (
+        '2b5d8e43-7c90-4e7a-9d36-4a0f8b6c3e12',
+        'vsss_ingest_response.json.j2',
+        'templates',
+        'vsss_ingest_response.json.j2',
+        'seeder',
+        '2026-04-01 00:00:00'
     )
 ON CONFLICT DO NOTHING;

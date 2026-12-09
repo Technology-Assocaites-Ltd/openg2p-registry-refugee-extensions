@@ -1,0 +1,55 @@
+{#- --------------------------------------------------------------------------
+    Response template for VSSS_ODK_V1 (data_models.response_template_document_id).
+
+    This template is not cosmetic — without it POST /partner/ingest_data
+    returns HTTP 500 for every request, success included.
+
+    RequestResponseHelper builds a G2PResponse whose response_header carries
+    `response_timestamp=datetime.now()`, a real datetime. With no response
+    template the helper returns `JSONResponse(content=response.model_dump())`,
+    and model_dump() in python mode leaves the datetime as a datetime, which
+    starlette's json.dumps cannot encode:
+
+        TypeError: Object of type datetime is not JSON serializable
+
+    The record is already committed by then, so the ingest actually worked and
+    the caller still sees "G2P-REQ-100 Unknown Error." — a connector marks the
+    whole batch failed and retries records the registry has.
+
+    Rendering through a template sidesteps it: Jinja stringifies the datetime
+    on the way into the JSON text, which json.loads then parses back. Give
+    every data model a response template for this reason.
+
+    The platform-side fix is `model_dump(mode="json")` in
+    RequestResponseHelper._construct_data_model_response
+    (openg2p-registry-partner-api). This template stays useful after that: it
+    is what decides the response SHAPE a partner sees.
+
+    `expanded` here is the dumped G2PResponse, not a register payload.
+--------------------------------------------------------------------------- #}
+{%- if expanded.errors is defined and expanded.errors -%}
+{
+  "errors": [
+    {
+      "code": {{ (expanded.errors[0].code or "")|tojson }},
+      "message": {{ (expanded.errors[0].message or "")|tojson }}
+    }
+  ]
+}
+{%- else -%}
+{%- set header = expanded.response_header or {} -%}
+{%- set payload = (expanded.response_body or {}).response_payload or {} -%}
+{
+  "response_header": {
+    "response_status": {{ (header.response_status or "")|string|tojson }},
+    "response_error_code": {{ (header.response_error_code or "")|tojson }},
+    "response_error_message": {{ (header.response_error_message or "")|tojson }},
+    "response_timestamp": {{ (header.response_timestamp or "")|string|tojson }}
+  },
+  "response_body": {
+    "response_payload": {
+      "correlation_id": {{ (payload.correlation_id or "")|tojson }}
+    }
+  }
+}
+{%- endif -%}

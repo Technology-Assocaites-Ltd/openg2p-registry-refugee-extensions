@@ -1,0 +1,225 @@
+{# ---------------------------------------------------------------------------
+   VSSS_ODK_V1 -> Household Intake Form
+
+   Companion to vsss_odk_individual.json.j2. The same ODK form feeds both: the
+   semantic patterns split on `registration_type`, and this template runs for
+   `household`. Read the individual template's header first — the contract
+   (`expanded`, section-mnemonic keys, every value a list) is the same.
+
+   Only the sections that are actually on the Household Intake Form may appear,
+   and ingest_data_worker RAISES on a mnemonic that is not (the transformation
+   worker ahead of it only warns, so the error surfaces one stage later than
+   you would expect). The form has: household_roster,
+   household_location_details, housing_and_services, household_shocks,
+   household_program, household_members, household_attachment.
+
+   household_members is skipped on purpose. It is a list section over the
+   Individual register, so filling it from an ODK roster would create people as
+   a side effect of the household record; sending each person as its own
+   `registration_type: individual` submission keeps one record per submission
+   and one change request per record.
+--------------------------------------------------------------------------- #}
+{%- set hh      = expanded.household_details or {} -%}
+{%- set loc     = expanded.location_contact or expanded.location_details or {} -%}
+{%- set housing = expanded.housing_services or expanded.housing_and_services or {} -%}
+{%- set keys    = expanded.registry_keys or {} -%}
+{%- set contact = expanded.contact_details or {} -%}
+{%- set shock_rows   = (expanded.shocks or {}).shock_details or [] -%}
+{%- set program_rows = (expanded.program_participation or {}).program_participation_details or [] -%}
+{%- set gps    = loc.gps_location or {} -%}
+{%- set coords = gps.coordinates or [] -%}
+{%- set gps_props = gps.properties or {} -%}
+
+{%- set headship_map = {
+  "female_headed": "FEMALE_HEADED", "female": "FEMALE_HEADED",
+  "child_headed": "CHILD_HEADED", "child": "CHILD_HEADED",
+  "elderly_headed": "ELDERLY_HEADED", "elderly": "ELDERLY_HEADED",
+  "disabled_headed": "DISABLED_HEADED", "disabled": "DISABLED_HEADED",
+  "male_headed": "MALE_HEADED", "male": "MALE_HEADED"
+} -%}
+{%- set dwelling_map = {
+  "permanent": "PERMANENT", "semi": "SEMI", "semi_permanent": "SEMI",
+  "temporary": "TEMPORARY"
+} -%}
+{%- set roof_map = {
+  "thatch": "THATCH", "grass": "THATCH",
+  "corrugated_iron": "CORRUGATED_IRON", "iron_sheets": "CORRUGATED_IRON",
+  "concrete": "CONCRETE", "tile": "TILE", "tiles": "TILE",
+  "plastic_sheet": "PLASTIC_SHEET", "other": "OTHER"
+} -%}
+{%- set wall_map = {
+  "mud": "MUD", "mud_and_poles": "MUD", "wood": "WOOD", "timber": "WOOD",
+  "bamboo": "BAMBOO", "stone": "STONE", "brick": "BRICK", "bricks": "BRICK",
+  "concrete": "CONCRETE", "cement_blocks": "CONCRETE", "other": "OTHER"
+} -%}
+{%- set floor_map = {
+  "earth": "EARTH", "mud": "EARTH", "wood": "WOOD",
+  "cement": "CEMENT", "concrete": "CEMENT",
+  "tile": "TILE", "tiles": "TILE", "other": "OTHER"
+} -%}
+{%- set tenure_map = {"owned": "OWNED", "own": "OWNED", "rented": "RENTED", "rent": "RENTED"} -%}
+{%- set water_map = {
+  "piped": "PIPED", "tap": "PIPED",
+  "borehole": "BOREHOLE", "protected_well": "PROTECTED_WELL",
+  "unprotected_well": "UNPROTECTED_WELL", "spring": "SPRING",
+  "river": "RIVER", "surface_water": "RIVER",
+  "rainwater": "RAINWATER", "tanker_truck": "TANKER_TRUCK", "other": "OTHER"
+} -%}
+{%- set sanitation_map = {
+  "flush_toilet": "FLUSH_TOILET", "flush": "FLUSH_TOILET",
+  "pit_latrine": "PIT_LATRINE",
+  "ventilated_improved_pit": "VENTILATED_IMPROVED_PIT", "vip": "VENTILATED_IMPROVED_PIT",
+  "composting_toilet": "COMPOSTING_TOILET",
+  "open_defecation": "OPEN_DEFECATION", "none": "OPEN_DEFECATION",
+  "other": "OTHER"
+} -%}
+{%- set lighting_map = {
+  "grid": "GRID", "electricity": "GRID",
+  "solar": "SOLAR", "kerosene": "KEROSENE", "paraffin": "KEROSENE"
+} -%}
+{%- set cooking_map = {
+  "firewood": "FIREWOOD", "wood": "FIREWOOD", "charcoal": "CHARCOAL",
+  "electricity": "ELECTRICITY", "lpg": "LPG", "gas": "LPG",
+  "biogas": "BIOGAS", "kerosene": "KEROSENE", "paraffin": "KEROSENE",
+  "dung": "DUNG", "other": "OTHER"
+} -%}
+{%- set asset_map = {
+  "radio": "RADIO", "tv": "TV", "television": "TV",
+  "fridge": "FRIDGE", "refrigerator": "FRIDGE",
+  "bicycle": "BICYCLE", "motorcycle": "MOTORCYCLE", "boda": "MOTORCYCLE"
+} -%}
+{%- set shock_map = {
+  "drought": "DROUGHT", "flood": "FLOOD", "floods": "FLOOD",
+  "conflict": "CONFLICT", "insecurity": "CONFLICT",
+  "illness": "ILLNESS", "sickness": "ILLNESS", "other": "OTHER"
+} -%}
+
+{%- macro code(value) -%}{{ (value or "")|string|trim|lower|replace(" ", "_")|replace("-", "_") }}{%- endmacro -%}
+{%- macro yn(value) -%}
+{%- set s = (value or "")|string|trim|lower -%}
+{%- if s in ["yes", "true", "1", "y"] -%}true
+{%- elif s in ["no", "false", "0", "n"] -%}false
+{%- else -%}null{%- endif -%}
+{%- endmacro -%}
+
+{#- select_multiple arrives as one space-separated string. -#}
+{%- macro multi(raw, mapping) -%}
+{%- if raw is string -%}{%- set items = raw.split() -%}
+{%- elif raw -%}{%- set items = raw -%}
+{%- else -%}{%- set items = [] -%}{%- endif -%}
+{%- set ns = namespace(out=[]) -%}
+{%- for item in items -%}
+  {%- set mapped = mapping.get(code(item)) -%}
+  {%- if mapped and mapped not in ns.out -%}{%- set ns.out = ns.out + [mapped] -%}{%- endif -%}
+{%- endfor -%}
+{{ (ns.out or none)|tojson }}
+{%- endmacro -%}
+
+{#- --------------------------- geography --------------------------------- -#}
+{%- set level_names = ["country", "region", "district", "ward", "village"] -%}
+{%- set raw_names = [
+     loc.country_name or loc.country,
+     loc.region_name or loc.region,
+     loc.district_name or loc.district,
+     loc.ward_name or loc.ward or loc.subcounty_name or loc.subcounty,
+     loc.village_name or loc.village
+   ] -%}
+{%- set geo = namespace(parts=[], hierarchy=[], lowest=none) -%}
+{%- for depth in range(level_names|length) -%}
+  {%- set name = raw_names[depth] -%}
+  {%- if name -%}
+    {%- set slug = (name|string|trim|lower|replace(" ", "_")) -%}
+    {%- set geo.parts = geo.parts + [slug] -%}
+    {%- set value_id = geo.parts|join("/") -%}
+    {%- set geo.lowest = value_id -%}
+    {%- set geo.hierarchy = geo.hierarchy + [{
+          "level": level_names[depth],
+          "level_id": "l" ~ depth,
+          "level_mnemonic": level_names[depth],
+          "level_value_id": value_id,
+          "level_value_mnemonic": slug
+        }] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set address_parts = raw_names|reverse|select|list -%}
+{
+  "household_roster": [
+    {
+      {#- record_name is NOT set here: the register generates it
+          ("system <date>-<seq>") and overwrites whatever the template sends.
+          A household's identity comes from household_head_person_id pointing
+          at an Individual record, so send the head's ODK person id if the
+          form captures one and let the register name the row. -#}
+      "household_head_person_id": {{ (hh.household_head_person_id or none)|tojson }},
+      "headship_type": {{ headship_map.get(code(hh.headship_type))|tojson }},
+      "household_size_total": {{ (hh.household_size_total or none)|tojson }},
+      "household_size_adults": {{ (hh.household_size_adults or none)|tojson }},
+      "household_size_children_u5": {{ (hh.household_size_children_u5 or none)|tojson }},
+      "household_size_school_age": {{ (hh.household_size_school_age or none)|tojson }},
+      "household_size_elderly": {{ (hh.household_size_elderly or none)|tojson }},
+      "elderly_member_present": {{ yn(hh.elderly_member_present) }},
+      "national_id": {{ (keys.national_id or keys.nin or none)|tojson }},
+      "primary_contact_phone": {{ (contact.primary_phone or hh.primary_contact_phone or none)|tojson }},
+      "grant_status": {{ (code(hh.grant_status)|upper or none)|tojson }}
+    }
+  ],
+  "household_location_details": [
+    {
+      "address_descriptor": {{ ((loc.address_descriptor or (address_parts|join(", ") if address_parts else none)) or none)|tojson }},
+      "village_code": {{ (loc.village_code or (geo.hierarchy|last).level_value_mnemonic if geo.hierarchy else none)|tojson }},
+      "village_name": {{ ((loc.village_name or loc.village or none))|tojson }},
+      "region": {{ ((loc.region_name or loc.region or none))|tojson }},
+      "district": {{ ((loc.district_name or loc.district or none))|tojson }},
+      "subcounty": {{ ((loc.ward_name or loc.ward or loc.subcounty_name or loc.subcounty or none))|tojson }},
+      "parish": {{ ((loc.parish_name or loc.parish or none))|tojson }},
+      "locality_ea_code": {{ (loc.locality_ea_code or none)|tojson }},
+      "geo_lowest_level_value_id": {{ geo.lowest|tojson }},
+      "geo_code_hierarchy_json": {
+        "hierarchy": {{ geo.hierarchy|tojson }},
+        "lowest_level_value_id": {{ geo.lowest|tojson }}
+      },
+      "gps_latitude": {{ ((coords[1] if coords|length > 1 else none) or none)|tojson }},
+      "gps_longitude": {{ ((coords[0] if coords|length > 0 else none) or none)|tojson }},
+      "gps_accuracy": {{ (gps_props.accuracy if gps_props.accuracy is defined else none)|tojson }}
+    }
+  ],
+  "housing_and_services": [
+    {
+      "dwelling_type": {{ dwelling_map.get(code(housing.dwelling_type))|tojson }},
+      "roof_material": {{ roof_map.get(code(housing.roof_material))|tojson }},
+      "wall_material": {{ wall_map.get(code(housing.wall_material))|tojson }},
+      "floor_material": {{ floor_map.get(code(housing.floor_material))|tojson }},
+      "tenure_status": {{ tenure_map.get(code(housing.tenure_status))|tojson }},
+      "water_source_type": {{ water_map.get(code(housing.water_source_type))|tojson }},
+      "water_distance_minutes": {{ (housing.water_distance_minutes or none)|tojson }},
+      "sanitation_type": {{ sanitation_map.get(code(housing.sanitation_type))|tojson }},
+      "lighting_source": {{ lighting_map.get(code(housing.lighting_source))|tojson }},
+      "cooking_fuel_type": {{ cooking_map.get(code(housing.cooking_fuel_type))|tojson }},
+      "rooms_count": {{ (housing.rooms_count or none)|tojson }},
+      "household_assets": {{ multi(housing.household_assets_list or housing.household_assets, asset_map) }}
+    }
+  ]
+  {%- if shock_rows %},
+  "household_shocks": [
+    {%- for row in shock_rows %}
+    {
+      "shock_type": {{ shock_map.get(code(row.shock_type))|tojson }},
+      "shock_date": {{ (row.shock_date or none)|tojson }},
+      "shock_severity": {{ (code(row.shock_severity)|upper or none)|tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+  {%- endif %}
+  {%- if program_rows %},
+  "household_program": [
+    {%- for row in program_rows %}
+    {
+      "program_id": {{ (row.program_id or none)|tojson }},
+      "program_name": {{ (code(row.program_name)|upper or none)|tojson }},
+      "program_start_date": {{ (row.program_start_date or none)|tojson }},
+      "program_exit_date": {{ (row.program_exit_date or none)|tojson }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+  {%- endif %}
+}
