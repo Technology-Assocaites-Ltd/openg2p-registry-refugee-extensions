@@ -138,13 +138,21 @@ run_callback_secret() {
       rm -f /tmp/cbs.err
       return 0
     fi
-    if [ "$i" -ge 60 ]; then
-      echo "[db-seed] ERROR: callback_secret insert into ${AWE_PGDATABASE}@${AWE_PGHOST}:${AWE_PGPORT:-5432} still failing after 120s:" >&2
+    # 120s was not enough. On a COLD bring-up (no images cached, Keycloak
+    # initialising, every registry service starting at once) AWE's migrations
+    # routinely take longer than that, and the seed aborted the whole `ext-up`
+    # with "AWE migrations never finished" on a stack that was merely slow --
+    # callback_secret existed a short while later. Wait much longer by default
+    # and say so while waiting, so a slow machine is not a failed setup.
+    if [ "$i" -ge "${AWE_CALLBACK_SECRET_MAX_ATTEMPTS:-450}" ]; then
+      echo "[db-seed] ERROR: callback_secret insert into ${AWE_PGDATABASE}@${AWE_PGHOST}:${AWE_PGPORT:-5432} still failing after $((i * 2))s:" >&2
       cat /tmp/cbs.err >&2
       rm -f /tmp/cbs.err
       return 1
     fi
     [ "$i" = 1 ] && echo "[db-seed]      AWE migrations still running — retrying callback_secret ..."
+    # Heartbeat every 60s; otherwise a long wait looks like a hang.
+    [ "$((i % 30))" = 0 ] && echo "[db-seed]      still waiting for AWE migrations ($((i * 2))s) ..."
     i=$((i + 1))
     sleep 2
   done
