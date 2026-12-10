@@ -325,5 +325,13 @@
   "village_name": "Village Name",
   "wall_material": "Wall Material",
   "water_distance_minutes": "Water Distance (Minutes)",
-  "water_source_type": "Water Source Type"
+  "water_source_type": "Water Source Type",
+  "Households": "Households",
+  "Individuals": "Individuals",
+  "Scores": "Scores",
+  "HouseholdPrograms": "HouseholdPrograms",
+  "HouseholdShocks": "HouseholdShocks",
+  "Individual Livestock": "Individual Livestock",
+  "Individual Disability": "Individual Disability",
+  "IndividualPrograms": "IndividualPrograms"
 }

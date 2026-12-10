@@ -106,23 +106,65 @@ async def _ensure_vsss_schema(conn) -> None:
         )
     )
 
-    # Gen2 ORM binds submission_id as UUID; older VSSS DBs used varchar.
+    # submission_id types must match the Gen2 ORM EXACTLY, per table.
+    #
+    # The ORM is deliberately mixed, and the split follows the two abstract
+    # bases in openg2p_registry_core/models:
+    #   G2PIntakeForm      (__abstract__)  submission_id = UUID(as_uuid=False)
+    #       -> every g2p_intake_form_* table that inherits it, plus
+    #          g2p_intake_form_submissions and g2p_intake_section_documents
+    #   G2PRegisterHistory (__abstract__)  submission_id = String
+    #       -> every g2p_register_history_* table
+    #   and the platform's dedup / queue / verification tables declare String
+    #   explicitly.
+    #
+    # This block used to convert EVERY varchar submission_id in the schema to
+    # uuid ("Gen2 ORM binds submission_id as UUID"). That holds only for the
+    # G2PIntakeForm side. Forcing it on the rest broke them against a platform
+    # that binds varchar, and the last step of the intake flow failed both ways:
+    #   operator does not exist: uuid = character varying
+    #     -> get_deduplication_* returned SYS-ERR-001 UNEXPECTED_ERROR, so the
+    #        submission detail screen showed error toasts and empty sections
+    #   column "submission_id" is of type uuid but expression is of type
+    #   character varying   (INSERT INTO g2p_register_history_households)
+    #     -> an APPROVED submission never reached the register:
+    #        register_ingest_process_status=FAILED after 5 attempts and
+    #        g2p_register_individuals / _households stayed empty.
     await conn.execute(
         text(
             """
             DO $$
             DECLARE r record;
             BEGIN
+              -- G2PIntakeForm side: uuid.
               FOR r IN
-                SELECT c.table_name, c.column_name
+                SELECT c.table_name AS t, c.column_name AS c
                 FROM information_schema.columns c
                 WHERE c.table_schema = 'public'
                   AND c.column_name = 'submission_id'
                   AND c.data_type = 'character varying'
+                  AND (c.table_name LIKE 'g2p_intake_form%'
+                       OR c.table_name = 'g2p_intake_section_documents')
               LOOP
                 EXECUTE format(
                   'ALTER TABLE %I ALTER COLUMN %I TYPE uuid USING %I::uuid',
-                  r.table_name, r.column_name, r.column_name
+                  r.t, r.c, r.c
+                );
+              END LOOP;
+
+              -- Everything else (register history, dedup, queues): varchar.
+              FOR r IN
+                SELECT c.table_name AS t, c.column_name AS c
+                FROM information_schema.columns c
+                WHERE c.table_schema = 'public'
+                  AND c.column_name IN ('submission_id', 'candidate_submission_id')
+                  AND c.data_type = 'uuid'
+                  AND c.table_name NOT LIKE 'g2p_intake_form%'
+                  AND c.table_name <> 'g2p_intake_section_documents'
+              LOOP
+                EXECUTE format(
+                  'ALTER TABLE %I ALTER COLUMN %I TYPE character varying USING %I::text',
+                  r.t, r.c, r.c
                 );
               END LOOP;
             END $$;

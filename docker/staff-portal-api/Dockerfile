@@ -13,7 +13,7 @@
 # Build context = repo root. The extension is installed from a prebuilt wheel in
 # docker/.build-wheels/ (produced by make docker-vsss-build / docker-vsss-build.sh)
 # so this RUN step never needs PyPI for hatchling.
-ARG RP_VERSION=1.2.2-rc.557
+ARG RP_VERSION=1.2.3-rc.728
 # Base images are published for linux/amd64 only; a variable keeps buildkit
 # from warning about a constant --platform (FromPlatformFlagConstDisallowed).
 ARG BASE_PLATFORM=linux/amd64

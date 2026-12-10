@@ -14,7 +14,7 @@
 #
 # Build context = repo root (so openg2p-registry-vsss-extension/ and
 # docker/db-seed/ are both reachable).
-ARG RP_VERSION=1.2.2-rc.557
+ARG RP_VERSION=1.2.3-rc.728
 # Base images are published for linux/amd64 only; a variable keeps buildkit
 # from warning about a constant --platform (FromPlatformFlagConstDisallowed).
 ARG BASE_PLATFORM=linux/amd64
