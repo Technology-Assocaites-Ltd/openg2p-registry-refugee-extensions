@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 import importlib
@@ -245,7 +246,41 @@ def patch_ingest_finalize() -> None:
         async def process_with_services(ingest_id: str) -> None:
             ensure_registry_services()
             patch_ingest_finalize()
-            return await original_process(ingest_id)
+            try:
+                return await original_process(ingest_id)
+            finally:
+                # Drop every pooled connection before this loop goes away.
+                #
+                # openg2p_fastapi_common.app.init_db creates ONE pooled async
+                # engine per process (pool_size=5) and keeps it in a global.
+                # Celery runs each task through its own asyncio.run(), i.e. a
+                # NEW event loop every time, but asyncpg connections stay bound
+                # to the loop that opened them. So the first task in a worker
+                # child succeeds, and a later one picking a pooled connection
+                # off that first loop dies with
+                #   got Future <Future pending> attached to a different loop
+                # and the record sticks in ingestion_status=PROCESSING forever.
+                # It is load-dependent -- with four submissions three went
+                # through and one hung -- which makes it look intermittent.
+                #
+                # Disposing inside the task's own loop leaves the pool empty,
+                # so the next task opens fresh connections on its own loop. The
+                # cost is a reconnect per task, which is nothing next to the
+                # ingest work itself.
+                try:
+                    from openg2p_fastapi_common.context import dbengine
+
+                    engine = dbengine.get()
+                    if engine is not None:
+                        await engine.dispose()
+                except Exception:  # noqa: BLE001 - never fail a task on cleanup
+                    # NB: the _logger references elsewhere in this file live
+                    # inside injected source strings and resolve in the
+                    # platform module's namespace. This is real code, so it
+                    # needs its own logger.
+                    logging.getLogger(__name__).exception(
+                        "Could not dispose the DB engine after ingest"
+                    )
 
         process_with_services._awe_services_patched = True
         idw._process_ingestion_async = process_with_services
